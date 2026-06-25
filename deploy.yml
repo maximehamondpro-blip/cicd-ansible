@@ -1,16 +1,16 @@
 ---
 - name: Deploy Nginx
   hosts: managed
-  become: yes
+  become: true
   tasks:
     - name: Install Nginx
-      apt:
+      ansible.builtin.apt:
         name: nginx
         state: present
-        update_cache: yes
+        update_cache: true
 
     - name: Start Nginx
-      service:
+      ansible.builtin.service:
         name: nginx
         state: started
-        enabled: yes
+        enabled: true
