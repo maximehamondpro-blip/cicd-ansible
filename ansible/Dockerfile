@@ -5,11 +5,14 @@ RUN apt-get update && apt-get install -y \
     python3 \
     sudo \
     && mkdir /var/run/sshd \
-    && mkdir -p /root/.ssh \
-    && chmod 700 /root/.ssh
+    && useradd -m -s /bin/bash ynov \
+    && echo 'ynov ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers \
+    && mkdir -p /home/ynov/.ssh \
+    && chmod 700 /home/ynov/.ssh
 
-COPY authorized_keys /root/.ssh/authorized_keys
-RUN chmod 600 /root/.ssh/authorized_keys
+COPY authorized_keys /home/ynov/.ssh/authorized_keys
+RUN chmod 600 /home/ynov/.ssh/authorized_keys \
+    && chown -R ynov:ynov /home/ynov/.ssh
 
 EXPOSE 22
 CMD ["/usr/sbin/sshd", "-D"]

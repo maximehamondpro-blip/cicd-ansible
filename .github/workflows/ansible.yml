@@ -12,37 +12,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      ##########################################################################
-      # MANAGED NODE — Docker container acting as the remote SSH target
-      ##########################################################################
+      - name: Generate SSH key pair
+        run: |
+          ssh-keygen -t rsa -b 4096 -f ~/.ssh/id_rsa -N ''
+          cp ~/.ssh/id_rsa.pub ansible/authorized_keys
 
-      # -----------------------------------------------------------------------
-      # TODO: Generate an SSH key pair so the runner can connect to the
-      #       managed node. Look up the `ssh-keygen` command and figure out
-      #       the right flags to create a passwordless RSA-4096 key.
-      #       Then copy the public key to ansible/authorized_keys so it is
-      #       baked into the Docker image.
-      #
-      # - name: Generate SSH key pair
-      #   run: |
-      #     .....
-      # -----------------------------------------------------------------------
+      - name: Build managed node image
+        run: docker build -t managed-node ./ansible
 
-      # -----------------------------------------------------------------------
-      # TODO: Build the managed-node Docker image from the ./ansible directory.
-      #
-      # - name: Build managed node image
-      #   run: .....
-      # -----------------------------------------------------------------------
-
-      # -----------------------------------------------------------------------
-      # TODO: Start the managed-node container, exposing port 2222 on the host
-      #       so Ansible can reach it via SSH.
-      #
-      # - name: Start managed node container
-      #   run: |
-      #     docker compose .....
-      # -----------------------------------------------------------------------
+      - name: Start managed node container
+        run: docker run -d --name managed-node -p 2222:22 -p 8080:80 managed-node
 
       - name: Wait for SSH to be ready
         run: |
@@ -60,78 +39,56 @@ jobs:
             ELAPSED=$((ELAPSED + 2))
           done
 
-      ##########################################################################
-      # ANSIBLE
-      ##########################################################################
       - name: Install Ansible and tools
         run: |
           python -m pip install --upgrade pip
           pip install ansible ansible-lint
 
-      ##########################################################################
-      # LINT & SECURITY — run before playbook execution
-      ##########################################################################
+      - name: Ansible Lint
+        id: lint
+        run: ansible-lint deploy.yml > lint-report.txt
+        continue-on-error: true
 
-      # -----------------------------------------------------------------------
-      # TODO: Add an Ansible Lint step to check the playbook for best-practice
-      #       violations before running it.
-      #       Hint — the step skeleton looks like:
-      #
-      # - name: Ansible Lint
-      #   id: lint
-      #   run: ansible-lint .....
-      #   working-directory: ./ansible
-      #   continue-on-error: true
-      # -----------------------------------------------------------------------
-
-      # -----------------------------------------------------------------------
-      # TODO: Add a Checkov security scan for Ansible, just like you did for
-      #       Terraform. Use the same bridgecrewio/checkov-action@v12 action
-      #       and point it at the ./ansible directory with framework: ansible.
-      #       Follow the same pattern you used in the Terraform pipeline.
-      # -----------------------------------------------------------------------
+      - name: Checkov - Ansible Security Scan
+        id: checkov
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: ./ansible
+          framework: ansible
+          output_format: github_failed_only
+          output_file_path: ./ansible
+          quiet: true
+          soft_fail: true
 
       - name: Checkov Report
         id: checkov-report
         if: always()
         working-directory: ./ansible
         run: |
-          while IFS= read -r line; do
-            echo "$line" >> $GITHUB_STEP_SUMMARY
-          done < results_github_failed_only.md
+          if [ -f results_github_failed_only.md ]; then
+            while IFS= read -r line; do
+              echo "$line" >> $GITHUB_STEP_SUMMARY
+            done < results_github_failed_only.md
+          fi
 
-      # -----------------------------------------------------------------------
-      # TODO: Run the Ansible playbook against the managed node.
-      #       Hint — the step skeleton looks like:
-      #
-      # - name: Run Ansible Playbook
-      #   run: |
-      #     ansible-playbook deploy.yml \
-      #       -i hosts_docker \
-      #       .....
-      #   working-directory: ./ansible
-      # -----------------------------------------------------------------------
+      - name: Run Ansible Playbook
+        run: |
+          ansible-playbook deploy.yml \
+            -i hosts_docker \
+            --private-key ~/.ssh/id_rsa
 
       - name: Verify Nginx is running on managed node
         run: |
           ssh -o StrictHostKeyChecking=no -i ~/.ssh/id_rsa -p 2222 ynov@127.0.0.1 \
             "pgrep nginx && echo 'Nginx is running' || (echo 'Nginx is NOT running' && exit 1)"
 
-      # -----------------------------------------------------------------------
-      # TODO: Add a step that verifies Nginx is serving HTTP traffic from the
-      #       runner itself (not just that the process is running).
-      #       Hint — use `curl` to send a request to the container and check
-      #       the HTTP response code.
-      #
-      # - name: Verify Nginx serves HTTP traffic
-      #   run: curl .....
-      # -----------------------------------------------------------------------
+      - name: Verify Nginx serves HTTP traffic
+        run: curl -f http://localhost:8080 --write-out '%{http_code}'
 
-      ##########################################################################
-      # REPORT
-      ##########################################################################
-      # -----------------------------------------------------------------------
-      # TODO (bonus): Once all steps are implemented, add a Publish Report step
-      #               that writes the ansible-lint and Checkov results to
-      #               $GITHUB_STEP_SUMMARY so they appear on the workflow run.
-      # -----------------------------------------------------------------------
+      - name: Publish Report
+        if: always()
+        run: |
+          echo "### Ansible Lint Report" >> $GITHUB_STEP_SUMMARY
+          if [ -f lint-report.txt ]; then
+            cat lint-report.txt >> $GITHUB_STEP_SUMMARY
+          fi
